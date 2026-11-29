@@ -4,7 +4,7 @@
 
 Built for the QoreChain *Build Before Q-Day* Developer Fest, Encrypted Apps track. Live on QoreChain testnet (`qorechain-diana`).
 
-**Try it: [whisper-qorex.vercel.app](https://whisper-qorex.vercel.app)** · [proof checker](https://whisper-qorex.vercel.app/check) · [demo shop with the message button](https://whisper-qorex.vercel.app/creator/)
+**Try it: [whisper-qorex.vercel.app](https://whisper-qorex.vercel.app)** · [live demo, no wallet](https://whisper-qorex.vercel.app/demo) · [proof checker](https://whisper-qorex.vercel.app/check) · [demo shop with the message button](https://whisper-qorex.vercel.app/creator/)
 
 ![Whisper landing page](docs/screenshots/landing.jpg)
 
