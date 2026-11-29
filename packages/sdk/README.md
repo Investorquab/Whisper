@@ -8,7 +8,7 @@ Post-quantum, on-chain messaging for QoreChain. Add a **"Message the creator"** 
 
 | Network | Chain | Mailbox |
 | --- | --- | --- |
-| QoreChain testnet | `qorechain-diana` (EVM 9800) | `0xd837298637f4459a3981b540d5543a4423add801` |
+| QoreChain testnet | `qorechain-diana` (EVM 9800) | `0xdee95dd2e8250355cbf83d1b1e4b2ba7656fd1a1` |
 
 ---
 

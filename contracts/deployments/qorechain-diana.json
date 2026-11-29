@@ -2,10 +2,20 @@
   "network": "qorechain-diana",
   "evmChainId": 9800,
   "WhisperMailbox": {
-    "address": "0xd837298637f4459a3981b540d5543a4423add801",
-    "deployBlock": 10350669,
-    "deployTx": "0x24bfeeeccf307279d26eb1400a7b7d0200ba9bf091b89311d940b746fb56e68b",
+    "address": "0xdee95dd2e8250355cbf83d1b1e4b2ba7656fd1a1",
+    "deployBlock": 10955751,
+    "deployTx": "0x8337aa3cb63e13d33cd5e2c7498bea3649bbe423a7e66c9939f52b3dd6ed5000",
     "messageFeeWei": "1000000000000000",
-    "feeRecipient": "0x35750cc522969F297F421E411e0Cb4493572b1a8"
-  }
+    "feeRecipient": "0x03c3a5a2aFae3dEFfD7aAa02517E13993af26ec4"
+  },
+  "previousDeployments": [
+    {
+      "address": "0xd837298637f4459a3981b540d5543a4423add801",
+      "deployBlock": 10350669,
+      "deployTx": "0x24bfeeeccf307279d26eb1400a7b7d0200ba9bf091b89311d940b746fb56e68b",
+      "messageFeeWei": "1000000000000000",
+      "feeRecipient": "0x35750cc522969F297F421E411e0Cb4493572b1a8",
+      "note": "Pre-PQC-gate mailbox; still readable on chain. Superseded by the pqcKeyStatus-gated contract above."
+    }
+  ]
 }

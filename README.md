@@ -10,7 +10,7 @@ Built for the QoreChain *Build Before Q-Day* Developer Fest, Encrypted Apps trac
 
 | | |
 | --- | --- |
-| Contract | `WhisperMailbox` at [`0xd837298637f4459a3981b540d5543a4423add801`](https://explore.qore.network/tx/0x24bfeeeccf307279d26eb1400a7b7d0200ba9bf091b89311d940b746fb56e68b) (testnet, block 10350669) |
+| Contract | `WhisperMailbox` at [`0xdee95dd2e8250355cbf83d1b1e4b2ba7656fd1a1`](https://explore.qore.network/tx/0x8337aa3cb63e13d33cd5e2c7498bea3649bbe423a7e66c9939f52b3dd6ed5000) (testnet, block 10955751) — gated on QoreChain's `pqcKeyStatus` precompile |
 | Encryption | ML-KEM-1024 through QoreSeal, payload padded to 256-byte blocks |
 | Signatures | Hybrid secp256k1 + ML-DSA-87 through QoreX and QoreSign, checked against QoreChain's PQC key registry |
 | Wallet | QoreX browser extension (an Ethereum account, coin 60) |
@@ -105,7 +105,10 @@ How Whisper meets each requirement of the Encrypted Apps track, where it is in t
 | **ML-KEM-1024 encryption** | Every message is sealed with ML-KEM-1024 (QoreSeal `mlkem` mode, 1568-byte keys) to the recipient's key, plus a copy to the sender's own key, with AES-256-GCM for the content, padded to 256-byte blocks. The sender and recipient addresses are bound as associated data. | [`packages/sdk/src/message.ts`](packages/sdk/src/message.ts) (`sealMessage`, `openMessage`) | 27 sealed envelopes in `WhisperMailbox` (`Message` events); the contract rejects anything smaller than one ML-KEM entry |
 | **Registered recipient keys** | Two registries, both on chain. **1)** `WhisperMailbox.publishKey`: an inbox's ML-KEM-1024 key, published with its Whisper card. **2)** QoreChain's **native KEM registry** (`x/pqc` `MsgRegisterKEMKey`, read at `/qorechain/pqc/v1/kem/{address}`): when an address has no Whisper card, the SDK uses its natively registered ML-KEM-1024 key. QoreX keeps `RegisterKEMKey` wallet-only (websites cannot request it), which is why Whisper also publishes its own registry; anyone who registered a key in QoreX can be messaged with no setup. | [`packages/sdk/src/client.ts`](packages/sdk/src/client.ts) (`getKey`, `resolveRecipient`), [`packages/sdk/src/rest.ts`](packages/sdk/src/rest.ts) (`fetchChainKemKey`), [`contracts/src/WhisperMailbox.sol`](contracts/src/WhisperMailbox.sol) (`publishKey`) | 4 accounts with keys in `WhisperMailbox` (for example `KeyPublished` in tx `0x52551514…c57a`, block 10358352). Native registry, live test below: key registered in tx `EF1F0118…F0`, block 10441684; message sealed to it in tx `0x559e44db…7d30`, block 10441694 |
 | **ML-DSA key binding** | A Whisper card is a readable statement ("I use this encryption key…", naming the account, chain and the key's SHA-256 fingerprint) that the owner signs in QoreX with a hybrid secp256k1 + ML-DSA-87 signature. Every reader verifies it against the account's ML-DSA-87 key in QoreChain's PQC registry (`requirePq`) before sealing; a card for another key, account or chain is rejected, and Whisper refuses to send to a key without a verifying card. After a rotation, a card must be newer than the one it replaces, so a retired key can't be brought back (audit F-6, F-7). Keys in the native registry are bound by the chain itself: `MsgRegisterKEMKey` only lands with the account's hybrid ML-DSA-87 signature. | [`packages/sdk/src/keys.ts`](packages/sdk/src/keys.ts) (`cardStatement`, `verifyCard`) | Every `KeyPublished` carries its card; the attack test's forged card was rejected ([audit.md](audit.md)) |
+| **On-chain post-quantum gate** | `WhisperMailbox.publishKey` and `link` call QoreChain's `pqcKeyStatus` precompile (`0x…0a02`) and revert `PqcKeyRequired` unless the caller has an ML-DSA-87 key registered **with possession proven**. An account holding only its classical secp256k1 key cannot publish an inbox key or bind an inbox on chain — the post-quantum identity is enforced by the contract, not just checked in the browser. | [`contracts/src/WhisperMailbox.sol`](contracts/src/WhisperMailbox.sol) (`_requirePqcKey`) | Gate live from block 10955751: a registered + possession-proven account is admitted; an unregistered address reverts `PqcKeyRequired` (raw precompile returndata captured in the deploy run) |
 | **Client-side encryption and decryption** | Inbox keys are generated in the browser; their seed is encrypted with your password (AES-GCM, PBKDF2 600,000 rounds) in IndexedDB. Sealing and opening run in the browser; there is no Whisper server, and the chain only ever holds ciphertext. | [`apps/web/src/lib/vault.ts`](apps/web/src/lib/vault.ts), [`apps/web/src/components/Composer.tsx`](apps/web/src/components/Composer.tsx), the SDK above | Envelopes on chain are opaque bytes (see any `Message` event on the explorer) |
+
+**On chain vs in the reader.** The contract enforces that a key's owner has a *proven* post-quantum identity with `pqcKeyStatus`. It does not yet verify the card's own ML-DSA-87 signature on chain with `pqcVerify` (`0x…0a01`): that signature is checked by every reader and by the SDK (which refuses to seal to a key whose card doesn't verify, and rejects a retired key brought back after rotation — audit F-6, F-7), so a forged card is always rejected before any message is sealed. Moving that check on chain needs a stable `pqcVerify` ABI and exact QoreSign message reconstruction; it is the next step, tracked in `private/FINAL-PUSH.md` and not claimed as done.
 
 ### Live test: a message to a key from QoreChain's native registry
 
@@ -151,7 +154,7 @@ flowchart LR
 ```
 
 - **No backend.** The app is static. Vercel only adds two same-origin rewrites: the QoreX handle registry (its CORS allows only the QoreX dashboard; records are verified in the browser) and the read-only PQC key routes of QoreChain's REST API (which sends no CORS headers). The primary key lookup goes through the EVM precompile.
-- **The contract stores, the client verifies.** `WhisperMailbox` stores keys, links and envelopes, enforces fees, request mode and blocking, and forwards attached QOR. It never decides who someone is from a signature. A bad card or link costs its sender gas and is ignored by every reader.
+- **The contract stores and gates, the client verifies.** `WhisperMailbox` stores keys, links and envelopes, enforces fees, request mode and blocking, forwards attached QOR, and gates `publishKey`/`link` on a proven post-quantum identity (`pqcKeyStatus`). It never decides who someone is from a card's signature — that verification runs in every reader, and a bad card or link costs its sender gas and is ignored.
 - **Two pages.** `/` is a static landing page with no app JavaScript. `/app`, `/to/…`, `/setup` and `/check` load the wallet app, which itself loads its crypto code on demand.
 
 ## Security
@@ -273,7 +276,7 @@ All on QoreChain testnet `qorechain-diana` (EVM chain 9800). Explorer: [explore.
 
 | What | Address |
 | --- | --- |
-| `WhisperMailbox` contract | `0xd837298637f4459a3981b540d5543a4423add801` (deploy tx `0x24bfeeec…e68b`, block 10350669) |
+| `WhisperMailbox` contract | `0xdee95dd2e8250355cbf83d1b1e4b2ba7656fd1a1` (deploy tx `0x8337aa3c…5000`, block 10955751) |
 | Demo inbox (Ethereum account, request mode on) | `0x35750cc522969F297F421E411e0Cb4493572b1a8` / `qor1x46se3fzj60jjl6zreq3ur95fy6h9vdgrw5yq7` |
 | Demo main account linked to that inbox | `qor185xg5c28uvhr9wnmsncynvg86zxyqqgpy8jd3y` |
 | "Carol", second demo user and attack-test victim | `0xeB279977041A05a7F909Bd0942411F682bB581d8` / `qor1avnejacyrgz607gfh5y5ysgldq4mtqwcy67tzp` |
