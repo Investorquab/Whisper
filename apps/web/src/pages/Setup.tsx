@@ -5,6 +5,7 @@ import {
   keyFingerprint,
   linkStatement,
   toQorAddress,
+  whisperMailboxAbi,
   type InboxKeys,
   type WhisperLinkProof,
 } from "@whisper/sdk";
@@ -14,6 +15,7 @@ import { useNavigate } from "react-router-dom";
 import { formatEther } from "viem";
 import { Address } from "../components/Address";
 import { Button, Notice, Spinner, Steps, TextField, type StepItem } from "../components/ui";
+import { needsKeyMigration } from "../lib/migration";
 import { FAUCET_URL, QOREX_INSTALL_URL, signStatement, WalletError } from "../lib/qorex";
 import { getItem, INBOX_KEY, PENDING_LINK_KEY, setItem } from "../lib/storage";
 import { backupFileName, checkPassword, openVault, parseBackup, saveVault, sealVault, VaultError, type VaultRecord } from "../lib/vault";
@@ -145,7 +147,34 @@ function SetupBody({ onReady }: { onReady: () => void }) {
     return <UnlockStep onReady={onReady} />;
   }
   if (s.chainKey) return <RestoreStep onReady={onReady} />;
-  return <CreateStep onReady={onReady} />;
+  return <CreateOrMigrate onReady={onReady} />;
+}
+
+/**
+ * The account has no key on the current mailbox. If this browser holds an inbox key (a returning
+ * user) and that key was published on a previous mailbox, the contract was redeployed and we ask
+ * once to re-publish the same key here; otherwise this is a fresh or interrupted setup.
+ */
+function CreateOrMigrate({ onReady }: { onReady: () => void }) {
+  const s = useSession();
+  const account = s.account!;
+  const resuming = Boolean(s.vault);
+  const [migrating, setMigrating] = useState<boolean | undefined>(resuming ? undefined : false);
+  useEffect(() => {
+    if (!resuming) return setMigrating(false);
+    let live = true;
+    const readKeyVersion = (mailbox: `0x${string}`, acct: `0x${string}`) =>
+      s.client.publicClient.readContract({ address: mailbox, abi: whisperMailboxAbi, functionName: "keyVersion", args: [acct] });
+    needsKeyMigration(readKeyVersion, s.client.network, account.evmAddress as `0x${string}`, false)
+      .then((m) => live && setMigrating(m))
+      .catch(() => live && setMigrating(false));
+    return () => {
+      live = false;
+    };
+  }, [resuming, s.client, account.evmAddress]);
+
+  if (migrating === undefined) return <Centered><Spinner label="Checking your inbox" /><p className="muted">Checking your inbox…</p></Centered>;
+  return <CreateStep onReady={onReady} migrating={migrating} />;
 }
 
 function Centered({ children }: { children: React.ReactNode }) {
@@ -308,8 +337,9 @@ function useBalance(address: string | undefined) {
   return balance;
 }
 
-/** New inbox, or finishing one whose key was made here but not yet published. */
-function CreateStep({ onReady }: { onReady: () => void }) {
+/** New inbox, finishing one whose key was made here but not yet published, or re-publishing an
+ *  existing key after a mailbox redeploy (`migrating`). */
+function CreateStep({ onReady, migrating = false }: { onReady: () => void; migrating?: boolean }) {
   const s = useSession();
   const account = s.account!;
   const balance = useBalance(account.evmAddress);
@@ -391,9 +421,20 @@ function CreateStep({ onReady }: { onReady: () => void }) {
     <form className="stack" onSubmit={submit} noValidate>
       <PanelHead
         icon={<KeyRound />}
-        title={resuming ? "Finish setting up your inbox" : "Create your inbox key"}
-        subtitle={resuming ? "Your key is already in this browser. Unlock it to sign and publish." : "Your ML-KEM-1024 key is made in this browser and encrypted with your password."}
+        title={migrating ? "Re-publish your inbox" : resuming ? "Finish setting up your inbox" : "Create your inbox key"}
+        subtitle={
+          migrating
+            ? "Whisper's on-chain contract was upgraded. Publish your existing key to the new mailbox — same key, same messages."
+            : resuming
+              ? "Your key is already in this browser. Unlock it to sign and publish."
+              : "Your ML-KEM-1024 key is made in this browser and encrypted with your password."
+        }
       />
+      {migrating && (
+        <Notice tone="info" title="Whisper upgraded its contract">
+          Your inbox key hasn't changed. Unlock it once to re-publish it on the new mailbox; your saved backup still works and your messages stay readable.
+        </Notice>
+      )}
       <p className="row muted small">Inbox account <Address value={account.evmAddress} /></p>
       {lowBalance && (
         <Notice tone="warn" title="Add test QOR first" action={<a className="btn btn--secondary btn--md" href={FAUCET_URL} target="_blank" rel="noreferrer">Open the faucet <ExternalLink className="btn__icon" aria-hidden="true" /></a>}>

@@ -16,6 +16,8 @@ export interface WhisperNetwork {
   mailbox: Address;
   /** Block the mailbox was deployed in. */
   deployBlock: bigint;
+  /** Prior WhisperMailbox, kept so the app can offer a one-time key migration after a redeploy. */
+  previousMailbox?: Address;
   /** Anti-spam fee per message, in wei (18-decimal QOR). */
   messageFee: bigint;
   /** Block explorer for links. */
@@ -33,6 +35,7 @@ export const QORECHAIN_TESTNET: WhisperNetwork = {
   evmRpc: "https://evm-testnet.qore.host",
   mailbox: "0xdee95dd2e8250355cbf83d1b1e4b2ba7656fd1a1",
   deployBlock: 10955751n,
+  previousMailbox: "0xd837298637f4459a3981b540d5543a4423add801",
   messageFee: 1_000_000_000_000_000n,
   explorer: "https://explore.qore.network",
   maxLogRange: 10_000n,
