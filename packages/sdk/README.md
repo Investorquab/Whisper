@@ -39,7 +39,7 @@ Clicking opens Whisper in a 440×720 popup addressed to the recipient. Whisper r
 
 The script is ~22 KB minified and exposes `window.WhisperButton.autoMountMessageButtons` for content added after page load.
 
-A working example lives in [`examples/creator-demo`](../../examples/creator-demo) and is served by the app at `/demo/`.
+A working example lives in [`examples/creator-demo`](../../examples/creator-demo) and is served by the app at `/creator/`.
 
 ## 2. The button from JavaScript
 

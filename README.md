@@ -4,7 +4,7 @@
 
 Built for the QoreChain *Build Before Q-Day* Developer Fest, Encrypted Apps track. Live on QoreChain testnet (`qorechain-diana`).
 
-**Try it: [whisper-qorex.vercel.app](https://whisper-qorex.vercel.app)** · [proof checker](https://whisper-qorex.vercel.app/check) · [demo shop with the message button](https://whisper-qorex.vercel.app/demo/)
+**Try it: [whisper-qorex.vercel.app](https://whisper-qorex.vercel.app)** · [proof checker](https://whisper-qorex.vercel.app/check) · [demo shop with the message button](https://whisper-qorex.vercel.app/creator/)
 
 ![Whisper landing page](docs/screenshots/landing.jpg)
 
@@ -211,7 +211,7 @@ const client = new WhisperClient();                       // reads need no walle
 const recipient = await client.resolveRecipient("qor1…"); // key, linked inbox, request mode
 ```
 
-The button opens Whisper in a popup (QoreX does not inject into iframes) and falls back to a new tab. A working demo shop is in [`examples/creator-demo`](examples/creator-demo) and is served by the app at `/demo/`.
+The button opens Whisper in a popup (QoreX does not inject into iframes) and falls back to a new tab. A working demo shop is in [`examples/creator-demo`](examples/creator-demo) and is served by the app at `/creator/`.
 
 ![Demo shop with the Message the artist button](docs/screenshots/creator-demo.jpg)
 
