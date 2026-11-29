@@ -4,6 +4,33 @@ pragma solidity ^0.8.24;
 import {Test} from "forge-std/Test.sol";
 import {WhisperMailbox} from "../src/WhisperMailbox.sol";
 
+/// Mock of QoreChain's `pqcKeyStatus` precompile (0x…0a02) for Foundry. Every account is registered
+/// with possession proven by default, so existing flows pass; a test flips a specific account to
+/// exercise the on-chain refusal paths.
+contract PqcKeyStatusMock {
+    mapping(address => bool) private _unregistered;
+    mapping(address => bool) private _unproven;
+
+    function setUnregistered(address account, bool value) external {
+        _unregistered[account] = value;
+    }
+
+    function setUnproven(address account, bool value) external {
+        _unproven[account] = value;
+    }
+
+    function pqcKeyStatus(address account)
+        external
+        view
+        returns (bool registered, uint8 algorithmId, bytes memory pubkey, bool possessionProven)
+    {
+        registered = !_unregistered[account];
+        possessionProven = registered && !_unproven[account];
+        algorithmId = 3;
+        pubkey = registered ? bytes(hex"abcd") : bytes("");
+    }
+}
+
 contract RejectsQor {
     receive() external payable {
         revert("no");
@@ -36,6 +63,8 @@ contract WhisperMailboxTest is Test {
     address internal bob = makeAddr("bob");
     address internal carol = makeAddr("carol");
     uint256 internal constant FEE = 0.001 ether;
+    address internal constant PQC_KEY_STATUS = 0x0000000000000000000000000000000000000a02;
+    PqcKeyStatusMock internal pqc;
 
     event KeyPublished(address indexed account, uint256 indexed version, bytes mlkemPublicKey, bytes card);
     event Linked(address indexed account, address indexed inbox, bytes proof);
@@ -46,6 +75,10 @@ contract WhisperMailboxTest is Test {
 
     function setUp() public {
         box = new WhisperMailbox(FEE, feeRecipient);
+        // Put the pqcKeyStatus precompile mock at its real address; everyone is registered + proven
+        // by default, so the existing flows are unaffected.
+        vm.etch(PQC_KEY_STATUS, address(new PqcKeyStatusMock()).code);
+        pqc = PqcKeyStatusMock(PQC_KEY_STATUS);
         vm.deal(alice, 100 ether);
         vm.deal(bob, 100 ether);
         vm.deal(carol, 100 ether);
@@ -122,6 +155,41 @@ contract WhisperMailboxTest is Test {
         vm.prank(alice);
         vm.expectRevert(WhisperMailbox.ProofTooLarge.selector);
         box.publishKey(_key(1), new bytes(24_577));
+    }
+
+    // -------------------------------------------- on-chain PQC key gate (pqcKeyStatus)
+
+    function test_publishKey_acceptedWhenKeyRegisteredAndProven() public {
+        // alice is registered + possession-proven in the mock by default.
+        vm.prank(alice);
+        box.publishKey(_key(1), "card");
+        assertEq(box.keyVersion(alice), 1);
+    }
+
+    function test_publishKey_refusedWhenNoRegisteredKey() public {
+        address mallory = makeAddr("mallory");
+        pqc.setUnregistered(mallory, true);
+        vm.prank(mallory);
+        vm.expectRevert(WhisperMailbox.PqcKeyRequired.selector);
+        box.publishKey(_key(1), "card");
+    }
+
+    function test_publishKey_refusedWhenPossessionNotProven() public {
+        address mallory = makeAddr("mallory");
+        pqc.setUnproven(mallory, true);
+        vm.prank(mallory);
+        vm.expectRevert(WhisperMailbox.PqcKeyRequired.selector);
+        box.publishKey(_key(1), "card");
+    }
+
+    /// F-6 on chain: an attacker holding only the classical secp256k1 key (no ML-DSA-87 key
+    /// registered on QoreChain) cannot publish a substitute inbox key to swap in their own.
+    function test_publishKey_f6_classicalOnlyAttackerRefusedOnChain() public {
+        address thief = makeAddr("thief");
+        pqc.setUnregistered(thief, true); // only a classical key; nothing registered on chain
+        vm.prank(thief);
+        vm.expectRevert(WhisperMailbox.PqcKeyRequired.selector);
+        box.publishKey(_key(9), "forged-card");
     }
 
     // ------------------------------------------------------------ links

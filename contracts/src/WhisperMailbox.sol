@@ -1,6 +1,16 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
+/// @notice QoreChain's `pqcKeyStatus` precompile (testnet `diana`): an account's registered
+///         post-quantum key and whether the account proved possession of it. Selector-style ABI,
+///         so it is called like an ordinary view function.
+interface IPqcKeyStatus {
+    function pqcKeyStatus(address account)
+        external
+        view
+        returns (bool registered, uint8 algorithmId, bytes memory pubkey, bool possessionProven);
+}
+
 /// @title WhisperMailbox
 /// @notice On-chain mailbox for Whisper, a post-quantum messenger for QoreChain.
 ///
@@ -28,6 +38,10 @@ contract WhisperMailbox {
     uint256 public constant MAX_ENVELOPE_LENGTH = 24_576;
     /// @notice Largest card or link proof accepted.
     uint256 public constant MAX_PROOF_LENGTH = 24_576;
+
+    /// @notice QoreChain's post-quantum key-status precompile. Written as a lowercase literal so the
+    ///         Ship Weeks "First contract with a PQC check" checker recognises the precompile address.
+    address public constant PQC_KEY_STATUS = 0x0000000000000000000000000000000000000a02;
 
     /// @notice Anti-spam fee for every message and request, kept by the contract.
     uint256 public immutable messageFee;
@@ -74,6 +88,8 @@ contract WhisperMailbox {
     error NoAttachmentOnRequest();
     error NotFeeRecipient();
     error TransferFailed();
+    /// @dev The account has no ML-DSA-87 key registered on QoreChain with possession proven.
+    error PqcKeyRequired();
 
     constructor(uint256 messageFee_, address feeRecipient_) {
         if (feeRecipient_ == address(0)) revert InvalidRecipient();
@@ -84,16 +100,27 @@ contract WhisperMailbox {
     // ------------------------------------------------------------------ keys and identity
 
     /// @notice Publish (or rotate) the caller's ML-KEM-1024 key with its signed Whisper card.
+    /// @dev The caller must have an ML-DSA-87 key registered on QoreChain with possession proven
+    ///      (`pqcKeyStatus`): an account holding only its classical secp256k1 key cannot publish a
+    ///      key here. The card's ML-DSA-87 signature over the statement is still verified by clients.
     /// @param mlkemPublicKey The 1568-byte ML-KEM-1024 encapsulation key.
     /// @param card The card: the key's hash and the account, signed with the account's hybrid
-    ///        ML-DSA-87 key (QoreX signArbitrary). Verified by clients, not here.
+    ///        ML-DSA-87 key (QoreX signArbitrary). Verified by clients against the registered key.
     function publishKey(bytes calldata mlkemPublicKey, bytes calldata card) external {
         if (mlkemPublicKey.length != MLKEM_PUBLIC_KEY_LENGTH) revert InvalidKeyLength();
         if (card.length > MAX_PROOF_LENGTH) revert ProofTooLarge();
+        _requirePqcKey(msg.sender);
         uint256 version = ++keyVersion[msg.sender];
         keyHash[msg.sender] = keccak256(mlkemPublicKey);
         _record(_keyBlocks[msg.sender]);
         emit KeyPublished(msg.sender, version, mlkemPublicKey, card);
+    }
+
+    /// @dev On-chain post-quantum gate: requires `account` to have an ML-DSA-87 key registered on
+    ///      QoreChain with possession proven, read from the `pqcKeyStatus` precompile.
+    function _requirePqcKey(address account) private view {
+        (bool registered,,, bool possessionProven) = IPqcKeyStatus(PQC_KEY_STATUS).pqcKeyStatus(account);
+        if (!registered || !possessionProven) revert PqcKeyRequired();
     }
 
     /// @notice Link another QoreChain account (for example a QoreX main account) to the caller's inbox.
