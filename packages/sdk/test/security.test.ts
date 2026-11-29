@@ -50,6 +50,8 @@ class FakeChain {
   keyHash = new Map<string, Hex>();
   keyVersion = new Map<string, bigint>();
   pqc = new Map<string, Uint8Array>();
+  /** Accounts whose ML-DSA-87 key is registered but whose possession was never proven. */
+  pqcUnproven = new Set<string>();
   block = 100n;
 
   publishKey(from: Hex, mlkemPublicKey: Uint8Array, card: Uint8Array) {
@@ -103,7 +105,8 @@ function fakeClient(self: FakeChain): PublicClient {
             return self.keyHash.get(a) ?? `0x${"00".repeat(32)}`;
           case "pqcKeyStatus": {
             const k = self.pqc.get(a);
-            return k ? [true, 1, toHex(k), true] : [false, 0, "0x", false];
+            if (!k) return [false, 0, "0x", false];
+            return [true, 1, toHex(k), !self.pqcUnproven.has(a)];
           }
           case "requestMode":
           case "isAllowed":
@@ -228,6 +231,49 @@ describe("F-7: key rollback by replaying the account's own old card", () => {
     const recipient = await new WhisperClient({ publicClient: chain.client(), fetch: noRest }).resolveRecipient(alice.evm);
     expect(recipient.status).toBe("ready");
     expect(recipient.key?.version).toBe(2);
+  });
+});
+
+describe("Possession proof: a registered key is trusted to bind an inbox only once possession is proven", () => {
+  it("does not seal to a key whose card verifies only against a registered key that was never possession-proven", async () => {
+    const mallory = signer(MALLORY_MNEMONIC);
+    const chain = new FakeChain();
+    chain.pqc.set(mallory.evm.toLowerCase(), mallory.pqPublicKey);
+    chain.pqcUnproven.add(mallory.evm.toLowerCase()); // registered, but possession never proven
+    const keys = generateInboxKeys();
+    // A perfectly self-consistent card: it verifies against the registered key. Before possessionProven
+    // was enforced, that was enough to be "ready" — an attacker could register a key they control and
+    // bind an inbox key to the victim's address.
+    chain.publishKey(mallory.evm, keys.mlkemPublicKey, card(mallory, mallory.evm, keys, "2026-11-20T00:00:00.000Z"));
+
+    const recipient = await new WhisperClient({ publicClient: chain.client(), fetch: noRest }).resolveRecipient(mallory.evm);
+    expect(recipient.status).not.toBe("ready");
+    expect(recipient.key?.cardVerified).toBe(false);
+  });
+
+  it("seals normally once the same registered key has possession proven", async () => {
+    const alice = signer(ALICE_MNEMONIC);
+    const chain = new FakeChain();
+    chain.pqc.set(alice.evm.toLowerCase(), alice.pqPublicKey); // proven by default
+    const keys = generateInboxKeys();
+    chain.publishKey(alice.evm, keys.mlkemPublicKey, card(alice, alice.evm, keys, "2026-11-20T00:00:00.000Z"));
+
+    const recipient = await new WhisperClient({ publicClient: chain.client(), fetch: noRest }).resolveRecipient(alice.evm);
+    expect(recipient.status).toBe("ready");
+    expect(recipient.key?.cardVerified).toBe(true);
+  });
+
+  it("does not follow a link proof signed by an unproven registered key", async () => {
+    const main = signer(ALICE_MNEMONIC);
+    const chain = new FakeChain();
+    chain.pqc.set(main.evm.toLowerCase(), main.pqPublicKey);
+    chain.pqcUnproven.add(main.evm.toLowerCase());
+    const inbox = "0x35750cc522969F297F421E411e0Cb4493572b1a8" as Hex;
+    const statement = linkStatement({ account: main.qor, inbox, chainId: CHAIN, issuedAt: "2026-11-20T00:00:00.000Z" });
+    chain.link(inbox, main.evm, encodeLinkProof({ v: 1, statement, signature: main.sign(statement) }));
+
+    const linked = await new WhisperClient({ publicClient: chain.client(), fetch: noRest }).getLinkedInbox(main.evm);
+    expect(linked).toBeUndefined();
   });
 });
 

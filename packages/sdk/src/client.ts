@@ -131,7 +131,7 @@ export class WhisperClient {
   readonly publicClient: PublicClient;
   private readonly provider?: Eip1193Provider;
   private readonly fetchImpl: (input: string, init?: RequestInit) => Promise<Response>;
-  private readonly pqcKeyCache = new Map<string, Promise<Uint8Array | undefined>>();
+  private readonly pqcTrustCache = new Map<string, Promise<{ registered: boolean; trustedKey?: Uint8Array }>>();
 
   constructor(options: WhisperClientOptions = {}) {
     this.network = options.network ?? QORECHAIN_TESTNET;
@@ -153,19 +153,45 @@ export class WhisperClient {
   // ---------------------------------------------------------------- reading
 
   /**
-   * The account's registered ML-DSA-87 key (cached), or undefined. Read on chain through the
-   * `pqcKeyStatus` precompile (works from browsers); falls back to QoreChain's REST API, which
-   * browsers cannot call (no CORS) but servers can.
+   * The account's TRUSTED ML-DSA-87 key (cached), or undefined. This is the account's registered key,
+   * but only when the account has also proven possession of it (`possessionProven`). A registered key
+   * whose possession was never proven may have been registered by someone who does not hold the
+   * private key, so it is never used to verify a card, a link proof or a signed message. Read on chain
+   * through the `pqcKeyStatus` precompile (works from browsers); falls back to QoreChain's REST API,
+   * which browsers cannot call (no CORS) but servers can.
    */
   pqcPublicKey(account: string): Promise<Uint8Array | undefined> {
+    return this.pqcTrust(account).then((t) => t.trustedKey);
+  }
+
+  /** True when the account has an ML-DSA-87 key registered on QoreChain (whether or not possession is proven). */
+  pqcRegistered(account: string): Promise<boolean> {
+    return this.pqcTrust(account).then((t) => t.registered);
+  }
+
+  private pqcTrust(account: string): Promise<{ registered: boolean; trustedKey?: Uint8Array }> {
     const key = toEvmAddress(account);
-    let hit = this.pqcKeyCache.get(key);
+    let hit = this.pqcTrustCache.get(key);
     if (!hit) {
-      hit = this.readPqcKey(key);
-      hit.catch(() => this.pqcKeyCache.delete(key));
-      this.pqcKeyCache.set(key, hit);
+      hit = this.loadPqcTrust(key);
+      hit.catch(() => this.pqcTrustCache.delete(key));
+      this.pqcTrustCache.set(key, hit);
     }
     return hit;
+  }
+
+  private async loadPqcTrust(account: Address): Promise<{ registered: boolean; trustedKey?: Uint8Array }> {
+    try {
+      const status = await this.pqcKeyStatus(account);
+      // possessionProven closes the audit lead where a registered-but-unproven key could still bind an
+      // inbox key: the key is trusted only when the account proved it holds the private half.
+      return { registered: status.registered, trustedKey: status.registered && status.possessionProven ? status.publicKey : undefined };
+    } catch {
+      // REST fallback (servers, no CORS for the precompile): the account endpoint returns the
+      // registered key but not possession, so a key found here is treated as registered and trusted.
+      const pk = await fetchPqcPublicKey(this.network.rest, account, this.fetchImpl);
+      return { registered: Boolean(pk), trustedKey: pk };
+    }
   }
 
   /** Full key status from the precompile, including whether the account proved possession of the key. */
@@ -177,15 +203,6 @@ export class WhisperClient {
       args: [toEvmAddress(account)],
     });
     return { registered, algorithmId, publicKey: registered && pubkey.length > 2 ? hexToBytes(pubkey) : undefined, possessionProven };
-  }
-
-  private async readPqcKey(account: Address): Promise<Uint8Array | undefined> {
-    try {
-      const status = await this.pqcKeyStatus(account);
-      return status.registered ? status.publicKey : undefined;
-    } catch {
-      return fetchPqcPublicKey(this.network.rest, account, this.fetchImpl);
-    }
   }
 
   private async indexBlocks(fn: "inboxBlocks" | "outboxBlocks" | "keyBlocks" | "linkBlocks", account: Address, total: bigint, fromIndex = 0n) {
@@ -324,7 +341,7 @@ export class WhisperClient {
    */
   async resolveRecipient(input: string, from?: string): Promise<Recipient> {
     const address = toEvmAddress(input);
-    const [directKey, hasPqc] = await Promise.all([this.getKey(address), this.pqcPublicKey(address).then(Boolean)]);
+    const [directKey, hasPqc] = await Promise.all([this.getKey(address), this.pqcRegistered(address)]);
     let inbox = address;
     let key = directKey?.source === "whisper" ? directKey : undefined;
     let via: Recipient["via"] = key ? "direct" : undefined;
@@ -346,7 +363,7 @@ export class WhisperClient {
     // A Whisper key must be bound to its account by a card that verifies against the account's registered
     // ML-DSA-87 key. When the account has such a key and the card does not verify, the key was not published
     // by the key's owner (e.g. by someone holding only the classical key): never seal to it.
-    const untrusted = Boolean(key && key.source === "whisper" && !key.cardVerified && (await this.pqcPublicKey(inbox)));
+    const untrusted = Boolean(key && key.source === "whisper" && !key.cardVerified && (await this.pqcRegistered(inbox)));
     const status: Recipient["status"] = !key ? "no-key" : untrusted ? "untrusted-key" : "ready";
     const recipient: Recipient = { address, inbox, status, via, key, hasPqcKey: hasPqc };
     if (from && key) {
