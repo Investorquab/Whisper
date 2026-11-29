@@ -159,7 +159,7 @@ flowchart LR
 
 ## Security
 
-Read [audit.md](audit.md) for the full write-up: what we tried, what we expected, what happened, and what we fixed.
+Read [audit.md](audit.md) for the full write-up: what we tried, what we expected, what happened, and what we fixed. [docs/AUDIT.md](docs/AUDIT.md) is the security model behind it — where each post-quantum check runs and what it protects, the threat model, what is public on chain, and the current limits (forward secrecy and on-chain `pqcVerify` are not yet shipped).
 
 The headline test gives an attacker **only a victim's classical secp256k1 key**, the key a quantum computer could one day derive from a public key, and tries eight attacks on the live testnet:
 
