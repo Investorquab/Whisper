@@ -20,3 +20,7 @@ contracts/broadcast/
 !.env.example
 *.log
 .DS_Store
+
+# Local Claude Code config: machine-local rules and permissions, never published
+.claude/settings.local.json
+CLAUDE.local.md
