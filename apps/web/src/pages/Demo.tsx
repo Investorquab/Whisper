@@ -1,7 +1,7 @@
 import { generateInboxKeys, inboxKeysFromSeed, openMessage, sealMessage, type InboxKeys, type WhisperPayload } from "@whisper/sdk";
 import { ExternalLink, KeyRound, Loader2, Lock, MailOpen, ShieldCheck, ShieldX } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { hexToBytes, toHex } from "viem";
+import { hexToBytes, parseAbiItem, toHex } from "viem";
 import { Address } from "../components/Address";
 import { Button, Notice, Spinner } from "../components/ui";
 import { useSession } from "../state/session";
@@ -9,6 +9,7 @@ import demoRun from "../demo/demo-run.json";
 
 const EXPLORER = demoRun.explorer;
 const txUrl = (tx: string) => `${EXPLORER}/tx/${tx}`;
+const MESSAGE_EVENT = parseAbiItem("event Message(address indexed to, address indexed from, uint256 indexed id, uint256 attached, bytes envelope)");
 const hexPreview = (bytes: Uint8Array, head = 24) => toHex(bytes.slice(0, head)).slice(2) + "…" + toHex(bytes.slice(-4)).slice(2);
 
 /** The eight recorded classical-key attacks (audit.md section 7 / README). A thief holding only the
@@ -40,11 +41,19 @@ export function DemoPage() {
     let live = true;
     (async () => {
       try {
-        const items = await s.client.readMailbox(demoRun.bob.evm, bob, { direction: "in" });
-        const mine = items.find((x) => x.txHash.toLowerCase() === demoRun.message.tx.toLowerCase());
-        if (!mine) throw new Error("The demo message was not found on chain yet. Try again in a moment.");
-        if (!mine.payload) throw new Error(mine.error ?? "The message could not be opened.");
-        if (live) setOnChain({ status: "opened", body: mine.payload.body, block: mine.blockNumber });
+        // Read the exact on-chain Message event (we know its block) and open it with Bob's key.
+        const block = BigInt(demoRun.message.block);
+        const logs = await s.client.publicClient.getLogs({
+          address: demoRun.mailbox as `0x${string}`,
+          event: MESSAGE_EVENT,
+          args: { to: demoRun.bob.evm as `0x${string}` },
+          fromBlock: block,
+          toBlock: block,
+        });
+        const log = logs.find((l) => l.transactionHash?.toLowerCase() === demoRun.message.tx.toLowerCase());
+        if (!log?.args.envelope) throw new Error("The demo message was not found on chain. Try again in a moment.");
+        const payload = openMessage({ chainId: demoRun.network, from: demoRun.alice.evm, to: demoRun.bob.evm, envelope: hexToBytes(log.args.envelope), keys: bob });
+        if (live) setOnChain({ status: "opened", body: payload.body, block });
       } catch (e) {
         if (live) setOnChain({ status: "error", reason: (e as Error).message });
       }
