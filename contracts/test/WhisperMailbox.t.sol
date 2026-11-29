@@ -222,6 +222,22 @@ contract WhisperMailboxTest is Test {
         vm.stopPrank();
     }
 
+    function test_link_refusedWhenInboxHasNoRegisteredKey() public {
+        address mallory = makeAddr("mallory");
+        pqc.setUnregistered(mallory, true);
+        vm.prank(mallory);
+        vm.expectRevert(WhisperMailbox.PqcKeyRequired.selector);
+        box.link(carol, "proof");
+    }
+
+    function test_link_refusedWhenInboxPossessionNotProven() public {
+        address mallory = makeAddr("mallory");
+        pqc.setUnproven(mallory, true);
+        vm.prank(mallory);
+        vm.expectRevert(WhisperMailbox.PqcKeyRequired.selector);
+        box.link(carol, "proof");
+    }
+
     // ------------------------------------------------------------ send
 
     function test_send_emitsIndexesAndCollectsFee() public {

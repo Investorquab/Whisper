@@ -126,10 +126,12 @@ contract WhisperMailbox {
     /// @notice Link another QoreChain account (for example a QoreX main account) to the caller's inbox.
     /// @dev Anyone can call this for any account; clients accept a link only when `proof` carries a valid
     ///      signature by `account` naming this inbox. The index is append-only, so a forged link cannot
-    ///      hide a genuine one.
+    ///      hide a genuine one. The caller (the inbox) must itself have an ML-DSA-87 key registered on
+    ///      QoreChain with possession proven (`pqcKeyStatus`), so only a real inbox can be pointed at.
     function link(address account, bytes calldata proof) external {
         if (account == address(0)) revert InvalidRecipient();
         if (proof.length > MAX_PROOF_LENGTH) revert ProofTooLarge();
+        _requirePqcKey(msg.sender);
         _record(_linkBlocks[account]);
         emit Linked(account, msg.sender, proof);
     }
