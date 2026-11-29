@@ -2,6 +2,7 @@ import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { AppShell } from "./components/AppShell";
 import { CheckPage } from "./pages/Check";
 import { ComposePage } from "./pages/Compose";
+import { DemoPage } from "./pages/Demo";
 import { InboxPage, MessageLinkPage } from "./pages/Inbox";
 import { SettingsPage } from "./pages/Settings";
 import { MailboxProvider } from "./state/mailbox";
@@ -29,6 +30,7 @@ export function App() {
         <Route path="/to/:address" element={<RequireInbox><ComposePage /></RequireInbox>} />
         <Route path="/setup" element={<SetupPage />} />
         <Route path="/check" element={<CheckPage />} />
+        <Route path="/demo" element={<DemoPage />} />
         <Route path="*" element={<Navigate to="/app" replace />} />
       </Routes>
     </AppShell>

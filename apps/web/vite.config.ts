@@ -26,7 +26,7 @@ const handleProxy = {
 
 // Two pages: the static landing at "/" (index.html) and the wallet app (app.html) for its routes.
 // Vercel does the same with rewrites (vercel.json); this plugin mirrors them for dev and preview.
-const APP_ROUTE = /^\/(app|to|setup|check)(\/|$|\?)/;
+const APP_ROUTE = /^\/(app|to|setup|check|demo)(\/|$|\?)/;
 const rewriteAppRoutes: Connect.NextHandleFunction = (req, _res, next) => {
   if (req.url && APP_ROUTE.test(req.url)) req.url = "/app.html";
   next();
