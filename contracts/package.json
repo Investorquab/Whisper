@@ -10,7 +10,8 @@
     "deploy:testnet": "tsx --env-file=.env script/deploy.ts",
     "abi": "forge build && node script/export-abi.mjs",
     "attack:classical": "tsx script/attack-classical-key.ts",
-    "live:native-kem": "tsx script/live-native-kem.ts"
+    "live:native-kem": "tsx script/live-native-kem.ts",
+    "demo:run": "tsx --env-file=.env script/demo-run.ts"
   },
   "dependencies": {
     "@cosmjs/stargate": "^0.39.0",
