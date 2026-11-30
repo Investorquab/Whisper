@@ -305,6 +305,8 @@ AI_USAGE.md            how AI tools were used to build this
 ## Limitations
 
 - **Metadata is public.** Sender, recipient, time, attached QOR and padded size are on chain. Content is not.
+- **No forward secrecy yet — planned next.** Each inbox has one long-term ML-KEM-1024 key, so an attacker who later steals that key (and recorded the ciphertext) could open past messages. The fix — signed one-time ML-KEM-1024 prekeys, where each inbox publishes a batch signed with its ML-DSA-87 key, a sender takes the next unused one, and the recipient deletes the private half after opening — is designed in [docs/AUDIT.md](docs/AUDIT.md) §5 but **not shipped**. It is the next piece of work, to be built after the hackathon.
+- **Card signatures are verified off chain, not yet with on-chain `pqcVerify`.** Readers and the SDK reject a forged card before sealing; moving that check into the contract (`pqcVerify`, `0x…0a01`) is also planned. See [docs/AUDIT.md](docs/AUDIT.md) §1.
 - **Testnet only.** QoreChain mainnet needs an outside review of the contract first.
 - **A live EVM window** opened by the owner could be used by someone holding only the classical key, within that window's limits (one transaction, the mailbox only, about ten minutes). Whisper sends right after QoreX opens it. Closing this fully is a QoreChain protocol change.
 - **The browser is the trust boundary.** A compromised device or a weak password defeats any web wallet.
