@@ -15,6 +15,8 @@ export type WhisperErrorCode =
   | "SENDER_BLOCKED"
   | "FEE_REQUIRED"
   | "TRANSFER_FAILED"
+  | "INVALID_ATTACHMENT"
+  | "TOKEN_TRANSFER_FAILED"
   | "USER_REJECTED"
   | "NETWORK";
 

@@ -50,6 +50,7 @@ export {
   type WhisperPayload,
 } from "./message.js";
 export { QORECHAIN_TESTNET, type WhisperNetwork } from "./networks.js";
+export { FEST_TOKENS, festToken, formatTokenAmount, parseTokenAmount, type WhisperToken } from "./tokens.js";
 export { fetchChainKemKey, fetchPqcPublicKey } from "./rest.js";
 export {
   QOREX_HANDLE_REGISTRY,
