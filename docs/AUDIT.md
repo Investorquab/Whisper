@@ -4,7 +4,7 @@ Where Whisper's post-quantum checks run, what each one protects, the threat mode
 chain, and the current limits. The adversarial testing log (what we tried, what happened, what we
 fixed) is in [`../audit.md`](../audit.md); this document is the security model behind it.
 
-Live on QoreChain testnet (`qorechain-diana`). WhisperMailbox: `0xdee95dd2e8250355cbf83d1b1e4b2ba7656fd1a1`.
+Live on QoreChain testnet (`qorechain-diana`). WhisperMailbox: `0x15d4ccea8ea7a721ba07ef5cfd857861f448ab35`.
 
 ## 1. The post-quantum checks, and what each protects
 
@@ -61,6 +61,9 @@ Whisper has no server; everything is on chain, so the following metadata is publ
   as associated data.
 - **Encryption keys and their cards** (`KeyPublished`), and **links** from a main account to an inbox.
 - **Contact policy** (request mode, allow/block lists) and **fees**.
+- **Attached value.** Native QOR attached to a message (`Message.attached`) and any ERC-20 attachment
+  (`TokenAttached`: sender, recipient, token and amount) are public, like any transfer on chain. The
+  message content stays sealed; only the fact and size of the payment are visible.
 
 Padding hides length within a block; it does not hide that a message occurred or who the parties are.
 Someone who wants to hide that they use Whisper at all should not — it is visible on chain.
@@ -81,6 +84,9 @@ forward secrecy, and the app should say so where it matters.
 - Metadata is public (§4).
 - Losing the inbox key (no backup) loses access to past messages; Whisper cannot recover it.
 - Security depends on the endpoint: a compromised device can read decrypted messages.
+- Token attachments (`sendWithToken`) assume a standard ERC-20: a fee-on-transfer or rebasing token
+  could deliver less than the `TokenAttached` amount states. QoreChain's fest tokens are standard; the
+  third-pass review of the attachment path is in [`../audit.md`](../audit.md).
 
 ## 7. Reproduce
 
@@ -89,4 +95,5 @@ pnpm check                                   # lint, types, all tests, build
 pnpm --filter @whisper/contracts test        # Foundry, incl. the on-chain PQC-gate tests
 pnpm --filter @whisper/sdk test              # SDK, incl. the possession-proof and F-6/F-7 tests
 pnpm --filter @whisper/contracts attack:classical   # the eight-attack replay (testnet test accounts)
+pnpm --filter @whisper/contracts live:token-attach   # the live fUSD attachment (testnet test accounts)
 ```

@@ -299,3 +299,44 @@ The live site and its headers, the real QoreX extension, QoreChain's EVM window 
 pnpm check                                                         # lint, types (builds the SDK first), every test, build
 pnpm --filter @whisper/sdk exec vitest run test/security.test.ts   # the second pass's exploits, now regression tests
 ```
+
+## Third pass (30 November 2026) — token attachments
+
+The third pass reviews the new attack surface that shipped with the token-attachment redeploy
+(`WhisperMailbox` `0x15d4ccea8ea7a721ba07ef5cfd857861f448ab35`): `sendWithToken`, which attaches a
+QoreChain test token (fUSD/fETH/fBTC) to a sealed message, and the bank-coin → ERC-20 conversion the
+sender does first. The question asked: **can attaching a token move value it shouldn't, trap value, or
+bypass a recipient's contact policy?** Every item below is covered by a Foundry test
+(`contracts/test/WhisperMailbox.t.sol`) and the live run in
+`private/evidence/2026-11-30-fusd-attachment.md`.
+
+| Surface | Attack considered | Outcome |
+| --- | --- | --- |
+| Custody | Trap a token in the contract, or let the fee recipient withdraw it | No custody: `transferFrom` moves the token **sender → recipient** directly, so nothing accrues to the mailbox; `withdrawFees` moves only collected QOR fees. Tests: `_movesTokenFromSenderToRecipientAndKeepsFee`, `_feeWithdrawableTokenIsNot`. |
+| Attachment spoofing | Attach someone else's tokens, or forge the `TokenAttached` amount | `transferFrom` pulls from `msg.sender`, who must have approved the mailbox; the event's `from` is `msg.sender` and its `amount` is the amount actually transferred (the transfer is in the same tx and reverts the whole call on failure). |
+| Policy bypass | Use a token send to reach a request-only or blocking inbox | `sendWithToken` runs the same gates as `send` (`_checkSend` + request/block checks) **before** the transfer. Tests: `_honoursRequestMode`, `_honoursBlock`; the SDK also refuses an untrusted, no-key, blocked or request-only recipient before any wallet call (`packages/sdk/test/tokens.test.ts`). |
+| Re-entrancy | A token that calls back during `transferFrom` desyncs accounting | State is written and both events emitted before the external call (checks-effects-interactions), so a re-entering token can only create another well-formed message, exactly as the existing QOR re-entrancy test shows. |
+| Odd ERC-20s | A token that returns `false`, or returns nothing | `_pullToken` accepts a `true` or empty return and reverts `TokenTransferFailed` on `false`. Tests: `_acceptsTokenThatReturnsNoData`, `_rejectsTokenThatReturnsFalse`, `_refusedWithoutAllowance`, `_refusedWithoutBalance`. |
+| Bad input | Zero token/amount, or stray native value on the token path | Rejected with `InvalidAttachment`; the fee must be exactly the message fee. Tests: `_rejectsZeroTokenOrAmount`, `_rejectsStrayNativeValue`, `_requiresFee`. |
+| Conversion | The bank → ERC-20 step mints or misroutes value | `MsgConvertCoin` is hybrid-signed (ML-DSA-87), like every native action; converting only moves value between the coin and ERC-20 forms (verified: +10 fUSD in, +10 ERC-20 out). |
+
+### Residual notes (not findings)
+- **Fee-on-transfer / rebasing tokens.** `TokenAttached` records the requested `amount`; a token that
+  skims on transfer would deliver less. QoreChain's fest tokens are standard ERC-20s; documented as a
+  limit in `docs/AUDIT.md`.
+- **Malformed return data.** A token whose `transferFrom` returns non-boolean data of a length other
+  than 32 bytes makes `abi.decode` revert — the whole send still reverts safely, with a less specific
+  error than `TokenTransferFailed`.
+
+### Earlier leads — status
+- **`possessionProven` is not used** — **closed.** The on-chain gate now requires a registered
+  ML-DSA-87 key *with possession proven* (`_requirePqcKey`), and the SDK trusts a key only when
+  possession is proven. See the first/second-pass work and the `pqc-gate` evidence.
+- **Index flooding**, **AES-GCM is not key-committing**, **backup PBKDF2 has no upper bound** — still
+  open, carried forward from the second pass; none is reachable through the token-attachment path.
+
+### Re-running (third pass)
+```bash
+pnpm --filter @whisper/contracts test                 # 50 Foundry tests incl. the token-attachment suite
+pnpm --filter @whisper/contracts live:token-attach    # the live fUSD attachment (reads .env)
+```
