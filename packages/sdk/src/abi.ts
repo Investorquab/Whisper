@@ -70,6 +70,19 @@ export const whisperMailboxAbi = [
   },
   {
     "type": "function",
+    "name": "PQC_KEY_STATUS",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "canMessage",
     "inputs": [
       {
@@ -473,6 +486,34 @@ export const whisperMailboxAbi = [
   },
   {
     "type": "function",
+    "name": "sendWithToken",
+    "inputs": [
+      {
+        "name": "to",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "envelope",
+        "type": "bytes",
+        "internalType": "bytes"
+      },
+      {
+        "name": "token",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "amount",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "payable"
+  },
+  {
+    "type": "function",
     "name": "setAllowed",
     "inputs": [
       {
@@ -740,6 +781,43 @@ export const whisperMailboxAbi = [
     "anonymous": false
   },
   {
+    "type": "event",
+    "name": "TokenAttached",
+    "inputs": [
+      {
+        "name": "to",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "from",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "id",
+        "type": "uint256",
+        "indexed": true,
+        "internalType": "uint256"
+      },
+      {
+        "name": "token",
+        "type": "address",
+        "indexed": false,
+        "internalType": "address"
+      },
+      {
+        "name": "amount",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
     "type": "error",
     "name": "FeeRequired",
     "inputs": [
@@ -749,6 +827,11 @@ export const whisperMailboxAbi = [
         "internalType": "uint256"
       }
     ]
+  },
+  {
+    "type": "error",
+    "name": "InvalidAttachment",
+    "inputs": []
   },
   {
     "type": "error",
@@ -777,6 +860,11 @@ export const whisperMailboxAbi = [
   },
   {
     "type": "error",
+    "name": "PqcKeyRequired",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "ProofTooLarge",
     "inputs": []
   },
@@ -788,6 +876,11 @@ export const whisperMailboxAbi = [
   {
     "type": "error",
     "name": "SenderBlocked",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "TokenTransferFailed",
     "inputs": []
   },
   {

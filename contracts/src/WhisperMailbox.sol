@@ -11,6 +11,13 @@ interface IPqcKeyStatus {
         returns (bool registered, uint8 algorithmId, bytes memory pubkey, bool possessionProven);
 }
 
+/// @notice Minimal ERC-20 used for token attachments (QoreChain's test tokens fUSD/fETH/fBTC, each
+///         registered with the chain's erc20 module). Only `transferFrom` is needed: the token moves
+///         straight from the sender to the recipient, so the mailbox never takes custody.
+interface IERC20 {
+    function transferFrom(address from, address to, uint256 amount) external returns (bool);
+}
+
 /// @title WhisperMailbox
 /// @notice On-chain mailbox for Whisper, a post-quantum messenger for QoreChain.
 ///
@@ -72,6 +79,11 @@ contract WhisperMailbox {
     event Message(
         address indexed to, address indexed from, uint256 indexed id, uint256 attached, bytes envelope
     );
+    /// @notice An ERC-20 attachment that moved with message `id` (same transaction). `attached` on the
+    ///         Message event stays the native-QOR amount; this event carries the token and its amount.
+    event TokenAttached(
+        address indexed to, address indexed from, uint256 indexed id, address token, uint256 amount
+    );
     event Request(address indexed to, address indexed from, uint256 indexed id, bytes envelope);
     event RequestModeSet(address indexed account, bool enabled);
     event AllowedSet(address indexed account, address indexed sender, bool allowed);
@@ -90,6 +102,10 @@ contract WhisperMailbox {
     error TransferFailed();
     /// @dev The account has no ML-DSA-87 key registered on QoreChain with possession proven.
     error PqcKeyRequired();
+    /// @dev A token attachment named the zero token, a zero amount, or carried stray native value.
+    error InvalidAttachment();
+    /// @dev The ERC-20 `transferFrom` for a token attachment did not succeed (no allowance, no balance).
+    error TokenTransferFailed();
 
     constructor(uint256 messageFee_, address feeRecipient_) {
         if (feeRecipient_ == address(0)) revert InvalidRecipient();
@@ -154,6 +170,40 @@ contract WhisperMailbox {
             (bool ok,) = to.call{value: attached}("");
             if (!ok) revert TransferFailed();
         }
+    }
+
+    /// @notice Send a sealed message with an ERC-20 token attached (QoreChain's test tokens
+    ///         fUSD/fETH/fBTC, or any ERC-20). `msg.value` is the message fee only; the token amount
+    ///         moves straight from the sender to the recipient in this same transaction, so the
+    ///         mailbox never holds it. The sender must have approved this contract for `amount` first.
+    /// @dev Same gates as `send`: valid envelope, fee paid, not blocked, and the recipient's request
+    ///      policy is honoured. State is written and both events are emitted before the token transfer,
+    ///      so a token that calls back cannot leave the accounting inconsistent.
+    function sendWithToken(address to, bytes calldata envelope, address token, uint256 amount)
+        external
+        payable
+    {
+        _checkSend(to, envelope);
+        if (requestMode[to] && !isAllowed[to][msg.sender] && to != msg.sender) revert RequestOnly();
+        // The token is the attachment: the fee is paid in native QOR and nothing else is.
+        if (msg.value != messageFee || token == address(0) || amount == 0) revert InvalidAttachment();
+
+        uint256 id = messageCount++;
+        collectedFees += messageFee;
+        _record(_inboxBlocks[to]);
+        _record(_outboxBlocks[msg.sender]);
+        emit Message(to, msg.sender, id, 0, envelope);
+        emit TokenAttached(to, msg.sender, id, token, amount);
+
+        _pullToken(token, msg.sender, to, amount);
+    }
+
+    /// @dev Moves `amount` of `token` from `from` to `to` via ERC-20 `transferFrom`, accepting tokens
+    ///      that return `true` and tokens that return nothing, and reverting on a `false` return.
+    function _pullToken(address token, address from, address to, uint256 amount) private {
+        (bool ok, bytes memory data) =
+            token.call(abi.encodeWithSelector(IERC20.transferFrom.selector, from, to, amount));
+        if (!ok || (data.length != 0 && !abi.decode(data, (bool)))) revert TokenTransferFailed();
     }
 
     /// @notice Ask to start a conversation with a recipient who only accepts allowed senders.

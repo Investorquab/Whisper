@@ -56,6 +56,60 @@ contract Reenterer {
     }
 }
 
+/// Standard ERC-20 that returns `true`, like QoreChain's fest tokens (fUSD/fETH/fBTC).
+contract MockERC20 {
+    mapping(address => uint256) public balanceOf;
+    mapping(address => mapping(address => uint256)) public allowance;
+
+    function mint(address to, uint256 amount) external {
+        balanceOf[to] += amount;
+    }
+
+    function approve(address spender, uint256 amount) external returns (bool) {
+        allowance[msg.sender][spender] = amount;
+        return true;
+    }
+
+    function transferFrom(address from, address to, uint256 amount) external returns (bool) {
+        require(allowance[from][msg.sender] >= amount, "allowance");
+        require(balanceOf[from] >= amount, "balance");
+        allowance[from][msg.sender] -= amount;
+        balanceOf[from] -= amount;
+        balanceOf[to] += amount;
+        return true;
+    }
+}
+
+/// ERC-20 whose `transferFrom` returns no data (like USDT). `sendWithToken` must still accept it.
+contract NoReturnERC20 {
+    mapping(address => uint256) public balanceOf;
+
+    function mint(address to, uint256 amount) external {
+        balanceOf[to] += amount;
+    }
+
+    function approve(address, uint256) external pure returns (bool) {
+        return true;
+    }
+
+    function transferFrom(address from, address to, uint256 amount) external {
+        require(balanceOf[from] >= amount, "balance");
+        balanceOf[from] -= amount;
+        balanceOf[to] += amount;
+    }
+}
+
+/// ERC-20 whose `transferFrom` returns `false` without reverting. `sendWithToken` must reject it.
+contract FalseReturningERC20 {
+    function approve(address, uint256) external pure returns (bool) {
+        return true;
+    }
+
+    function transferFrom(address, address, uint256) external pure returns (bool) {
+        return false;
+    }
+}
+
 contract WhisperMailboxTest is Test {
     WhisperMailbox internal box;
     address internal feeRecipient = makeAddr("feeRecipient");
@@ -72,6 +126,9 @@ contract WhisperMailboxTest is Test {
         address indexed to, address indexed from, uint256 indexed id, uint256 attached, bytes envelope
     );
     event Request(address indexed to, address indexed from, uint256 indexed id, bytes envelope);
+    event TokenAttached(
+        address indexed to, address indexed from, uint256 indexed id, address token, uint256 amount
+    );
 
     function setUp() public {
         box = new WhisperMailbox(FEE, feeRecipient);
@@ -329,6 +386,143 @@ contract WhisperMailboxTest is Test {
         assertEq(box.messageCount(), 2);
         assertEq(box.collectedFees(), 2 * FEE);
         assertEq(address(box).balance, 2 * FEE, "contract holds exactly the collected fees");
+    }
+
+    // ------------------------------------------------------------ token attachments (fUSD/fETH/fBTC)
+
+    function _token() internal returns (MockERC20 t) {
+        t = new MockERC20();
+        t.mint(alice, 1_000_000);
+        vm.prank(alice);
+        t.approve(address(box), type(uint256).max);
+    }
+
+    function test_sendWithToken_movesTokenFromSenderToRecipientAndKeepsFee() public {
+        MockERC20 t = _token();
+        bytes memory e = _env();
+
+        vm.expectEmit(true, true, true, true);
+        emit Message(bob, alice, 0, 0, e);
+        vm.expectEmit(true, true, true, true);
+        emit TokenAttached(bob, alice, 0, address(t), 1000);
+
+        vm.prank(alice);
+        box.sendWithToken{value: FEE}(bob, e, address(t), 1000);
+
+        assertEq(t.balanceOf(bob), 1000, "recipient received the token");
+        assertEq(t.balanceOf(alice), 1_000_000 - 1000, "sender debited");
+        assertEq(t.balanceOf(address(box)), 0, "mailbox takes no custody");
+        assertEq(box.collectedFees(), FEE);
+        assertEq(address(box).balance, FEE);
+        assertEq(box.messageCount(), 1);
+        assertEq(box.inboxBlocks(bob, 0, 10).length, 1);
+        assertEq(box.outboxBlocks(alice, 0, 10).length, 1);
+    }
+
+    function test_sendWithToken_acceptsTokenThatReturnsNoData() public {
+        NoReturnERC20 t = new NoReturnERC20();
+        t.mint(alice, 1000);
+        vm.prank(alice);
+        box.sendWithToken{value: FEE}(bob, _env(), address(t), 400);
+        assertEq(t.balanceOf(bob), 400);
+    }
+
+    function test_sendWithToken_rejectsTokenThatReturnsFalse() public {
+        FalseReturningERC20 t = new FalseReturningERC20();
+        vm.prank(alice);
+        vm.expectRevert(WhisperMailbox.TokenTransferFailed.selector);
+        box.sendWithToken{value: FEE}(bob, _env(), address(t), 1);
+    }
+
+    function test_sendWithToken_refusedWithoutAllowance() public {
+        MockERC20 t = new MockERC20();
+        t.mint(alice, 1000); // minted but never approved
+        vm.prank(alice);
+        vm.expectRevert(WhisperMailbox.TokenTransferFailed.selector);
+        box.sendWithToken{value: FEE}(bob, _env(), address(t), 500);
+        assertEq(box.messageCount(), 0, "a failed token transfer sends no message");
+    }
+
+    function test_sendWithToken_refusedWithoutBalance() public {
+        MockERC20 t = new MockERC20();
+        vm.prank(alice);
+        t.approve(address(box), type(uint256).max); // approved but holds nothing
+        vm.prank(alice);
+        vm.expectRevert(WhisperMailbox.TokenTransferFailed.selector);
+        box.sendWithToken{value: FEE}(bob, _env(), address(t), 1);
+    }
+
+    function test_sendWithToken_rejectsZeroTokenOrAmount() public {
+        MockERC20 t = _token();
+        vm.startPrank(alice);
+        vm.expectRevert(WhisperMailbox.InvalidAttachment.selector);
+        box.sendWithToken{value: FEE}(bob, _env(), address(0), 1000);
+        vm.expectRevert(WhisperMailbox.InvalidAttachment.selector);
+        box.sendWithToken{value: FEE}(bob, _env(), address(t), 0);
+        vm.stopPrank();
+    }
+
+    function test_sendWithToken_rejectsStrayNativeValue() public {
+        MockERC20 t = _token();
+        // The token is the attachment; this path carries the fee and nothing more.
+        vm.prank(alice);
+        vm.expectRevert(WhisperMailbox.InvalidAttachment.selector);
+        box.sendWithToken{value: FEE + 1}(bob, _env(), address(t), 1000);
+    }
+
+    function test_sendWithToken_requiresFee() public {
+        MockERC20 t = _token();
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(WhisperMailbox.FeeRequired.selector, FEE));
+        box.sendWithToken{value: FEE - 1}(bob, _env(), address(t), 1000);
+    }
+
+    function test_sendWithToken_rejectsBadEnvelope() public {
+        MockERC20 t = _token();
+        vm.prank(alice);
+        vm.expectRevert(WhisperMailbox.InvalidEnvelope.selector);
+        box.sendWithToken{value: FEE}(bob, _env(1687), address(t), 1000);
+    }
+
+    function test_sendWithToken_honoursRequestMode() public {
+        MockERC20 t = _token();
+        vm.prank(bob);
+        box.setRequestMode(true);
+        vm.prank(alice);
+        vm.expectRevert(WhisperMailbox.RequestOnly.selector);
+        box.sendWithToken{value: FEE}(bob, _env(), address(t), 1000);
+        assertEq(t.balanceOf(bob), 0, "no token moves when the send is refused");
+    }
+
+    function test_sendWithToken_honoursBlock() public {
+        MockERC20 t = _token();
+        vm.prank(bob);
+        box.setBlocked(alice, true);
+        vm.prank(alice);
+        vm.expectRevert(WhisperMailbox.SenderBlocked.selector);
+        box.sendWithToken{value: FEE}(bob, _env(), address(t), 1000);
+    }
+
+    function test_sendWithToken_feeWithdrawableTokenIsNot() public {
+        MockERC20 t = _token();
+        vm.prank(alice);
+        box.sendWithToken{value: FEE}(bob, _env(), address(t), 1000);
+        vm.prank(feeRecipient);
+        box.withdrawFees();
+        assertEq(feeRecipient.balance, FEE);
+        assertEq(t.balanceOf(feeRecipient), 0, "the fee recipient cannot take attached tokens");
+    }
+
+    function testFuzz_sendWithToken_arbitraryAmountArrives(uint128 amount) public {
+        vm.assume(amount > 0);
+        MockERC20 t = new MockERC20();
+        t.mint(alice, amount);
+        vm.prank(alice);
+        t.approve(address(box), amount);
+        vm.prank(alice);
+        box.sendWithToken{value: FEE}(bob, _env(), address(t), amount);
+        assertEq(t.balanceOf(bob), amount);
+        assertEq(t.balanceOf(alice), 0);
     }
 
     // ------------------------------------------------------------ request mode, allow and block
