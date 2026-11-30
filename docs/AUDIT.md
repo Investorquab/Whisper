@@ -87,6 +87,12 @@ forward secrecy, and the app should say so where it matters.
 - Token attachments (`sendWithToken`) assume a standard ERC-20: a fee-on-transfer or rebasing token
   could deliver less than the `TokenAttached` amount states. QoreChain's fest tokens are standard; the
   third-pass review of the attachment path is in [`../audit.md`](../audit.md).
+- **The `/demo` inbox is public on purpose.** `apps/web/src/demo/demo-run.json` contains the
+  `inboxSeedHex` of the demo inbox (`qor1stl6gcnky665ulpnwu6mfvttk9lj52r989jq2k`), so judges can open
+  the demo message in the browser with no wallet. It's only that inbox's ML-KEM-1024 seed, not a wallet
+  key: it can't sign transactions or move funds. Anyone can read messages sent to that demo inbox, so it
+  is for the demo only. Real inbox seeds never leave the browser and are stored encrypted with the
+  user's password (§1).
 
 ## 7. Reproduce
 
