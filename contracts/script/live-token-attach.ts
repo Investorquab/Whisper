@@ -161,7 +161,7 @@ const bobFusdBefore = await bobClient.tokenBalance(bob.evm, FUSD.address);
 //    transactions, so the window allows a few.
 const target = await aliceClient.resolveRecipient(bob.evm, alice.evm);
 if (target.status !== "ready" || target.key?.source !== "whisper") throw new Error(`expected Bob ready with a Whisper card, got ${target.key?.source ?? target.status}`);
-const text = "A sealed message with 1 fUSD attached — the token moved in the same transaction. — Whisper";
+const text = "A sealed message with 1 fUSD attached; the token moved in the same transaction. - Whisper";
 const ts = Date.now();
 await native(alice, [openEvmWindowMsg({ sender: alice.cosmos, blocks: 150n, maxTxs: 3n, maxValue: 50_000_000n })]);
 const approveTx = await aliceClient.ensureTokenAllowance(alice.evm, FUSD.address, amount);

@@ -300,7 +300,7 @@ pnpm check                                                         # lint, types
 pnpm --filter @whisper/sdk exec vitest run test/security.test.ts   # the second pass's exploits, now regression tests
 ```
 
-## Third pass (30 November 2026) — token attachments
+## Third pass (30 November 2026): token attachments
 
 The third pass reviews the new attack surface that shipped with the token-attachment redeploy
 (`WhisperMailbox` `0x15d4ccea8ea7a721ba07ef5cfd857861f448ab35`): `sendWithToken`, which attaches a
@@ -325,14 +325,14 @@ bypass a recipient's contact policy?** Every item below is covered by a Foundry 
   skims on transfer would deliver less. QoreChain's fest tokens are standard ERC-20s; documented as a
   limit in `docs/AUDIT.md`.
 - **Malformed return data.** A token whose `transferFrom` returns non-boolean data of a length other
-  than 32 bytes makes `abi.decode` revert — the whole send still reverts safely, with a less specific
-  error than `TokenTransferFailed`.
+  than 32 bytes makes `abi.decode` revert, and the whole send still reverts safely, with a less
+  specific error than `TokenTransferFailed`.
 
-### Earlier leads — status
-- **`possessionProven` is not used** — **closed.** The on-chain gate now requires a registered
+### Earlier leads: status
+- **`possessionProven` is not used**: **closed.** The on-chain gate now requires a registered
   ML-DSA-87 key *with possession proven* (`_requirePqcKey`), and the SDK trusts a key only when
   possession is proven. See the first/second-pass work and the `pqc-gate` evidence.
-- **Index flooding**, **AES-GCM is not key-committing**, **backup PBKDF2 has no upper bound** — still
+- **Index flooding**, **AES-GCM is not key-committing**, **backup PBKDF2 has no upper bound**: still
   open, carried forward from the second pass; none is reachable through the token-attachment path.
 
 ### Re-running (third pass)
