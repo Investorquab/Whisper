@@ -12,6 +12,7 @@
     "attack:classical": "tsx script/attack-classical-key.ts",
     "live:native-kem": "tsx script/live-native-kem.ts",
     "demo:run": "tsx --env-file=.env script/demo-run.ts",
+    "live:token-attach": "tsx --env-file=.env script/live-token-attach.ts",
     "register:kem": "tsx --env-file=.env script/register-kem.ts"
   },
   "dependencies": {
