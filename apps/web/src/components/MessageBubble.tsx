@@ -1,4 +1,4 @@
-import { verifySignedMessage } from "@whisper/sdk";
+import { festToken, formatTokenAmount, shortAddress, verifySignedMessage } from "@whisper/sdk";
 import { AlertCircle, CornerUpLeft, FileSignature, Link2, Share2, SmilePlus } from "lucide-react";
 import { proofUrl } from "../lib/proof";
 import { useEffect, useState } from "react";
@@ -53,6 +53,10 @@ export function MessageBubble({
   const signature = useSignature(message);
   const p = message.item.payload;
   const time = p ? new Date(p.ts) : undefined;
+  const { token, tokenAmount } = message.item;
+  const tokenMeta = token && tokenAmount && tokenAmount > 0n ? festToken(token) : undefined;
+  const tokenLabel =
+    token && tokenAmount && tokenAmount > 0n ? `+${tokenMeta ? formatTokenAmount(tokenMeta, tokenAmount) : tokenAmount.toString()} ${tokenMeta ? tokenMeta.symbol : shortAddress(token)}` : undefined;
 
   return (
     <article id={`m-${message.id}`} className={`msg ${message.mine ? "msg--mine" : ""} ${highlight ? "msg--highlight" : ""}`} aria-label={message.mine ? "You wrote" : "They wrote"}>
@@ -71,6 +75,7 @@ export function MessageBubble({
           </p>
         )}
         {message.item.attached > 0n && <span className="msg__attached">+{formatEther(message.item.attached)} QOR</span>}
+        {tokenLabel && <span className="msg__attached" title={token}>{tokenLabel}</span>}
         <div className="msg__meta">
           {signature === "valid" && (
             <span className="badge badge--verified" title="Signed with the sender's ML-DSA-87 key, registered on QoreChain. The signature covers this exact text.">

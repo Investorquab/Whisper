@@ -1,4 +1,4 @@
-import { MAX_BODY_LENGTH, explainError, signedStatement, type Recipient, type WhisperPayload } from "@whisper/sdk";
+import { FEST_TOKENS, MAX_BODY_LENGTH, explainError, formatTokenAmount, parseTokenAmount, signedStatement, type Recipient, type WhisperPayload, type WhisperToken } from "@whisper/sdk";
 import { ExternalLink, FileSignature, Paperclip, Send, X } from "lucide-react";
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { formatEther, parseEther } from "viem";
@@ -41,8 +41,10 @@ export function Composer({
   const [body, setBody] = useState(initialDraft);
   const [attachOpen, setAttachOpen] = useState(false);
   const [amount, setAmount] = useState("");
+  const [asset, setAsset] = useState<string>("QOR");
+  const [balance, setBalance] = useState<bigint>();
   const [sign, setSign] = useState(false);
-  const [phase, setPhase] = useState<"idle" | "signing" | "sending" | "confirming">("idle");
+  const [phase, setPhase] = useState<"idle" | "signing" | "approving" | "sending" | "confirming">("idle");
   const [error, setError] = useState<string>();
   const [sent, setSent] = useState<{ hash: string; block: bigint; request: boolean }>();
 
@@ -55,17 +57,36 @@ export function Composer({
   const canSend = Boolean(recipient && recipient.status === "ready" && !recipient.blocked && s.keys && s.account);
   const requestOnly = Boolean(recipient?.requestOnly);
   const length = [...body].length;
+  const token: WhisperToken | undefined = asset === "QOR" ? undefined : FEST_TOKENS.find((t) => t.symbol === asset);
+  // Native QOR attached (0 when a token is chosen); token amount in the token's base units.
   let attach = 0n;
+  let tokenAmount = 0n;
   let amountError: string | undefined;
   if (attachOpen && amount.trim()) {
     try {
-      attach = parseEther(amount.trim() as `${number}`);
-      if (attach < 0n) amountError = "Enter a positive amount.";
+      const parsed = token ? parseTokenAmount(token, amount.trim()) : parseEther(amount.trim() as `${number}`);
+      if (parsed <= 0n) amountError = "Enter a positive amount.";
+      else if (balance !== undefined && parsed > balance) amountError = `You only have ${token ? formatTokenAmount(token, balance) : formatEther(balance)} ${asset}.`;
+      else if (token) tokenAmount = parsed;
+      else attach = parsed;
     } catch {
-      amountError = "Enter an amount like 0.5";
+      amountError = token ? `Enter a ${asset} amount, like 10` : "Enter an amount like 0.5";
     }
   }
   const fee = s.client.network.messageFee;
+
+  // The signed-in account's balance of the chosen token, to catch "not enough" before QoreX asks.
+  useEffect(() => {
+    if (!token || !s.account) return setBalance(undefined);
+    let live = true;
+    s.client
+      .tokenBalance(s.account.evmAddress, token.address)
+      .then((b) => live && setBalance(b))
+      .catch(() => live && setBalance(undefined));
+    return () => {
+      live = false;
+    };
+  }, [token, s.account, s.client]);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -84,8 +105,17 @@ export function Composer({
         const signature = await signStatement(s.qorex, s.account.qorAddress, statement);
         payload.signed = { statement, signature };
       }
-      setPhase("sending");
-      const hash = await s.client.send({ from: s.account.evmAddress, recipient, payload, senderKeys: s.keys, attach: requestOnly ? 0n : attach });
+      let hash: `0x${string}`;
+      if (token && tokenAmount > 0n && !requestOnly) {
+        // Approve the mailbox for this token only if needed, then send; the token moves in the same tx.
+        setPhase("approving");
+        await s.client.ensureTokenAllowance(s.account.evmAddress, token.address, tokenAmount);
+        setPhase("sending");
+        hash = await s.client.sendWithToken({ from: s.account.evmAddress, recipient, payload, senderKeys: s.keys, token: token.address, amount: tokenAmount });
+      } else {
+        setPhase("sending");
+        hash = await s.client.send({ from: s.account.evmAddress, recipient, payload, senderKeys: s.keys, attach: requestOnly ? 0n : attach });
+      }
       setPhase("confirming");
       const receipt = await s.client.waitFor(hash);
       setSent({ hash, block: receipt.blockNumber, request: requestOnly });
@@ -93,6 +123,7 @@ export function Composer({
       onSent?.({ hash, payload, recipient, attached: requestOnly ? 0n : attach });
       setBody("");
       setAmount("");
+      setAsset("QOR");
       setAttachOpen(false);
       setSign(false);
     } catch (err) {
@@ -104,7 +135,17 @@ export function Composer({
 
   const busy = phase !== "idle";
   const label =
-    phase === "signing" ? "Approve the signature in QoreX…" : phase === "sending" ? "Approve in QoreX…" : phase === "confirming" ? "Waiting for QoreChain…" : requestOnly ? "Send request" : "Send";
+    phase === "signing"
+      ? "Approve the signature in QoreX…"
+      : phase === "approving"
+        ? `Approve ${asset} in QoreX…`
+        : phase === "sending"
+          ? "Approve in QoreX…"
+          : phase === "confirming"
+            ? "Waiting for QoreChain…"
+            : requestOnly
+              ? "Send request"
+              : "Send";
 
   return (
     <form className={`composer ${compact ? "composer--compact" : ""}`} onSubmit={submit} noValidate>
@@ -137,7 +178,7 @@ export function Composer({
         <div className="composer__toggles">
           {!requestOnly && (
             <button type="button" className={`chip ${attachOpen ? "chip--on" : ""}`} aria-pressed={attachOpen} onClick={() => setAttachOpen((v) => !v)} disabled={busy || !canSend}>
-              <Paperclip aria-hidden="true" /> Attach QOR
+              <Paperclip aria-hidden="true" /> Attach value
             </button>
           )}
           <button
@@ -158,9 +199,24 @@ export function Composer({
       {attachOpen && !requestOnly && (
         <div className="composer__attach">
           <label htmlFor={`${ids}-amount`} className="field__label">
-            QOR to send with this message
+            Value to send with this message
           </label>
-          <input id={`${ids}-amount`} className="input" inputMode="decimal" placeholder="0.5" value={amount} onChange={(e) => setAmount(e.target.value)} disabled={busy} aria-invalid={Boolean(amountError) || undefined} />
+          <div className="composer__attach-row">
+            <input id={`${ids}-amount`} className="input" inputMode="decimal" placeholder={token ? "10" : "0.5"} value={amount} onChange={(e) => setAmount(e.target.value)} disabled={busy} aria-invalid={Boolean(amountError) || undefined} />
+            <label htmlFor={`${ids}-asset`} className="sr-only">
+              Asset
+            </label>
+            <select id={`${ids}-asset`} className="input composer__asset" value={asset} onChange={(e) => setAsset(e.target.value)} disabled={busy}>
+              <option value="QOR">QOR</option>
+              {FEST_TOKENS.map((t) => (
+                <option key={t.symbol} value={t.symbol}>
+                  {t.symbol}
+                </option>
+              ))}
+            </select>
+          </div>
+          {token && balance !== undefined && <p className="muted small">You have {formatTokenAmount(token, balance)} {token.symbol}. It moves straight to the recipient in the same transaction.</p>}
+          {token && <p className="muted small">First time with {token.symbol}? QoreX asks you to approve it, then to send.</p>}
           {amountError && <p className="field__error">{amountError}</p>}
         </div>
       )}
@@ -177,7 +233,9 @@ export function Composer({
       )}
       <div className="composer__foot">
         <p className="muted small">
-          Fee {formatEther(fee)} QOR{attach > 0n ? ` + ${formatEther(attach)} QOR attached` : ""}. QoreX asks you to approve.
+          Fee {formatEther(fee)} QOR
+          {attach > 0n ? ` + ${formatEther(attach)} QOR attached` : ""}
+          {token && tokenAmount > 0n ? ` + ${formatTokenAmount(token, tokenAmount)} ${token.symbol} attached` : ""}. QoreX asks you to approve.
         </p>
         <Button type="submit" icon={<Send />} loading={busy} disabled={!canSend || !body.trim()}>
           {label}
